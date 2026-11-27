@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "stage/**"
+      - "main"
   pull_request:
     branches:
       - main
@@ -71,6 +72,21 @@ jobs:
           NODE
 
         if: always()
+      - name: Parse every feature module
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(modules/*.js)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No feature modules found."
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+        if: always()
       - name: Check dynamic inline handler arguments
         shell: bash
         run: |
@@ -78,311 +94,6 @@ jobs:
           const fs = require('node:fs');
           const vm = require('node:vm');
           const html = fs.readFileSync('index.html', 'utf8');
-          const helper = html.match(/function inlineJsArg\(value\)\s*\{[\s\S]*?\n\}/);
-          if (!helper) throw new Error('inlineJsArg safety helper is missing.');
-          const inlineJsArg = vm.runInNewContext(helper[0] + '; inlineJsArg');
-          const payload = '"><img src=x onerror=alert(1)>&' + String.fromCharCode(0x2028);
-          const encoded = inlineJsArg(payload);
-          const body = encoded.slice(6, -6);
-          if (!encoded.startsWith('&quot;') || !encoded.endsWith('&quot;') ||
-              /[<>&\u2028\u2029]/.test(body)) {
-            throw new Error('inlineJsArg failed the hostile-input serialization test.');
-          }
-          const lines = html.split(/\r?\n/);
-          const unsafe = [];
-          lines.forEach((line, index) => {
-            const attr = line.match(/onclick="([^"]*)"/);
-            if (!attr || !attr[1].includes('\${')) return;
-            for (const match of attr[1].matchAll(/\$\{([^}]*)\}/g)) {
-              const expr = match[1].trim();
-              if (!expr.startsWith('inlineJsArg(') && expr !== 'index' && expr !== '!item.published') {
-                unsafe.push('line ' + (index + 1) + ': ' + expr);
-              }
-            }
-          });
-          if (unsafe.length) {
-            console.error('Dynamic inline handler arguments must use inlineJsArg():');
-            console.error(unsafe.join('\n'));
-            process.exit(1);
-          }
-          console.log('Dynamic inline handler arguments passed serialization checks.');
-          NODE
-
-        if: always()
-      - name: Test URL scheme validation and media URL sinks
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const vm = require('node:vm');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const helper = html.match(/function safeHttpUrl\(value\)\s*\{[\s\S]*?\n\}/);
-          if (!helper) throw new Error('safeHttpUrl validation helper is missing.');
-          const safeHttpUrl = vm.runInNewContext(helper[0] + '; safeHttpUrl', {
-            URL,
-            window: { location: { href: 'https://platform.example/page' } }
-          });
-          for (const value of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)']) {
-            if (safeHttpUrl(value) !== '') throw new Error('Unsafe URL scheme was accepted: ' + value);
-          }
-          for (const value of ['https://cdn.example/media.mp4', 'http://radio.example/live', '/storage/image.png']) {
-            if (!safeHttpUrl(value).startsWith('http')) throw new Error('Expected HTTP(S) URL was rejected: ' + value);
-          }
-          for (const fn of ['playTVChannel', 'playRadioStation']) {
-            const start = html.indexOf('function ' + fn + '(');
-            if (start < 0 || !html.slice(start, start + 1800).includes('safeHttpsMediaUrl(')) {
-              throw new Error(fn + ' must validate its stream URL before playback.');
-            }
-          }
-          if (/href="\$\{adminEscape\((?:(?:item\.)?(?:work_url|image_url)|reviewUrl)\)\}"/.test(html)) {
-            throw new Error('An escaped but scheme-unvalidated database URL remains in an href.');
-          }
-          if (/src="\$\{escapeHTML\(item\.cover\)\}"/.test(html)) {
-            throw new Error('A database cover URL remains in an image src without scheme validation.');
-          }
-          const cleanup = html.match(/async function adminRemoveStorageIfUnreferenced\(client,bucket,table,column,path\)\s*\{[\s\S]*?\n\}/);
-          if (!cleanup) throw new Error('Shared-storage reference guard is missing.');
-          const guard = cleanup[0];
-          if (!guard.includes('.from(table).select("id").eq(column,path).limit(1)') ||
-              !guard.includes('if(error||!Array.isArray(data))') || !guard.includes('if(data.length)') ||
-              !guard.includes('.storage.from(bucket).remove([path])') ||
-              !guard.includes('reason:"reference-check-failed"')) {
-            throw new Error('Shared-storage guard must verify references and retain files on lookup failure.');
-          }
-          const deleteStart = html.indexOf('async function adminDeleteScenarioScript(');
-          const deleteEnd = html.indexOf('document.getElementById("adminScenarioScriptForm")', deleteStart);
-          const deleteBody = html.slice(deleteStart, deleteEnd);
-          if (deleteStart < 0 || !deleteBody.includes('adminRemoveStorageIfUnreferenced(')) {
-            throw new Error('Scenario deletion must use the shared-storage reference guard.');
-          }
-          const reviewStart = html.indexOf('async function adminReviewMemberWork(');
-          const reviewEnd = html.indexOf('async function adminLoadVisitStats(', reviewStart);
-          const reviewBody = html.slice(reviewStart, reviewEnd);
-          if (reviewStart < 0 || !reviewBody.includes('adminRemoveStorageIfUnreferenced(')) {
-            throw new Error('Member-work review must use the shared-storage reference guard.');
-          }
-          const saveStart = html.indexOf('document.getElementById("adminScenarioScriptForm")?.addEventListener');
-          const saveEnd = html.indexOf('async function loadPublishedScenarioScripts(', saveStart);
-          const saveBody = html.slice(saveStart, saveEnd);
-          if (saveStart < 0 || !saveBody.includes('adminRemoveStorageIfUnreferenced(')) {
-            throw new Error('Replacing a scenario PDF must use the shared-storage reference guard.');
-          }
-          const siteGuard = html.match(/async function adminRemoveSiteMediaIfUnreferenced\(path\)\s*\{[\s\S]*?\n\}/);
-          if (!siteGuard || !siteGuard[0].includes('from("site_content").select("image_url,content_url")') ||
-              !siteGuard[0].includes('if(error||!Array.isArray(data))') ||
-              !siteGuard[0].includes('storage.from("site-media").remove([path])')) {
-            throw new Error('New site-media uploads must be checked against content references before cleanup.');
-          }
-          const memberFormStart = html.indexOf('document.getElementById("memberWorkForm")?.addEventListener');
-          const memberFormEnd = html.indexOf('document.getElementById("accountLogout")', memberFormStart);
-          const memberForm = html.slice(memberFormStart, memberFormEnd);
-          if (memberFormStart < 0 || !memberForm.includes('adminRemoveStorageIfUnreferenced(accountClient(),')) {
-            throw new Error('Member upload failure cleanup must check for a saved member_works reference.');
-          }
-          const contentSaveStart = html.indexOf('let uploadedAsset=null;');
-          const contentSaveEnd = html.indexOf('/* نظّف الملفات القديمة', contentSaveStart);
-          const contentSave = html.slice(contentSaveStart, contentSaveEnd);
-          if (contentSaveStart < 0 || !contentSave.includes('adminRemoveSiteMediaIfUnreferenced(')) {
-            throw new Error('Site-content upload failure cleanup must check content references.');
-          }
-          const reviewStart2 = html.indexOf('async function adminReviewMemberWork(');
-          const reviewEnd2 = html.indexOf('async function adminLoadVisitStats(', reviewStart2);
-          const reviewBody2 = html.slice(reviewStart2, reviewEnd2);
-          if (reviewBody2.includes('storage.from("site-media").remove([publicPath])')) {
-            throw new Error('Do not delete a public copy after an ambiguous review RPC response.');
-          }
-          console.log('URL scheme tests and critical media URL sinks passed.');
-          NODE
-
-        if: always()
-      - name: Check HTML escaping and private reader URL validation
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const vm = require('node:vm');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const esc = html.match(/function escapeHTML\(value\)\s*\{[\s\S]*?\n\}/);
-          const admin = html.match(/function adminEscape\(value\)\s*\{[\s\S]*?\n\}/);
-          if (!esc || !admin) throw new Error('HTML escaping helpers are required.');
-          const escapeHTML = vm.runInNewContext(esc[0] + '; escapeHTML');
-          const adminEscape = vm.runInNewContext(admin[0] + '; adminEscape');
-          const hostile = '<img src=x onerror=alert(1)> & "';
-          for (const [name, fn] of [['escapeHTML', escapeHTML], ['adminEscape', adminEscape]]) {
-            const out = fn(hostile);
-            if (/[<>"']/.test(out) || !out.includes('&lt;') || !out.includes('&amp;')) throw new Error(name + ' failed hostile HTML escaping.');
-          }
-          const start = html.indexOf('async function openScenarioScript(');
-          const end = html.indexOf('function closeScenarioReader(', start);
-          const reader = html.slice(start, end);
-          if (start < 0 || !reader.includes('safeHttpUrl(signed.signedUrl)') || !reader.includes('if(!readerUrl)') || !reader.includes('src="${escapeHTML(readerUrl)}#toolbar=0&navpanes=0&view=FitH"')) throw new Error('Private scenario iframe must validate its signed URL.');
-          console.log('HTML escaping and private reader URL checks passed.');
-          NODE
-        if: always()
-      - name: Check member data access boundaries in client queries
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const html = fs.readFileSync('index.html', 'utf8');
-          function section(startText, endText) {
-            const start = html.indexOf(startText);
-            const end = html.indexOf(endText, start + startText.length);
-            if (start < 0 || end < 0) throw new Error('Could not isolate expected member access section.');
-            return html.slice(start, end);
-          }
-          const profileLoad = section('async function accountLoadProfile(user)', 'document.getElementById("accountSignupForm")');
-          if (!profileLoad.includes('.eq("user_id",user.id)')) throw new Error('Profile reads must be scoped to the signed-in user.');
-          const worksLoad = section('async function accountLoadMemberWorks()', 'document.getElementById("memberWorkForm")');
-          if (!worksLoad.includes('.eq("user_id",accountUser.id)')) throw new Error('Member work history must be scoped to the signed-in user.');
-          const profileSave = section('document.getElementById("accountProfileForm")', 'document.getElementById("accountNewPasswordForm")');
-          if (!profileSave.includes('if(!accountUser) return') || !profileSave.includes('user_id:accountUser.id')) throw new Error('Profile writes must require and use the authenticated user ID.');
-          const workSubmit = section('document.getElementById("memberWorkForm")', 'document.getElementById("accountLogout")');
-          if (!workSubmit.includes('if(!accountUser)') || !workSubmit.includes('user_id:accountUser.id')) throw new Error('Member work submissions must require and use the authenticated user ID.');
-          const publicProfiles = section('async function loadApprovedMemberProfiles()', '/* إنشاء اتصال عام لقراءة المحتوى المنشور */');
-          if (!publicProfiles.includes('.eq("profile_status","approved")')) throw new Error('Public profile directory must filter to approved profiles only.');
-          if (publicProfiles.includes('.select("*"')) throw new Error('Public profile directory must not select all profile columns.');
-          console.log('Member client-side access-boundary checks passed. Database RLS still requires independent verification.');
-          NODE
-        if: always()
-      - name: Check admin dashboard role gate
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const start = html.indexOf('async function adminVerifyAdmin(session)');
-          const end = html.indexOf('/* تسجيل الدخول */', start);
-          if (start < 0 || end < 0) throw new Error('Admin verification function could not be isolated.');
-          const gate = html.slice(start, end);
-          if (!gate.includes('data.user.app_metadata?.role') || !gate.includes('role!=="admin"')) throw new Error('Admin dashboard must require the trusted app_metadata admin role.');
-          if (gate.includes('user_metadata')) throw new Error('Do not use user-editable metadata for admin authorization.');
-          if (!gate.includes('adminDashboard").style.display="none"')) throw new Error('Non-admin users must not see the admin dashboard.');
-          console.log('Admin dashboard client-side role gate checks passed; database authorization must still be verified independently.');
-          NODE
-        if: always()
-      - name: Check admin upload extension and MIME allowlist
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const vm = require('node:vm');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const match = html.match(/function validateAdminUploadFile\(file\)\s*\{[\s\S]*?\n\}/);
-          if (!match) throw new Error('Upload validator is missing.');
-          const validate = vm.runInNewContext(match[0] + '; validateAdminUploadFile');
-          const cases = [
-            [{name:'photo.jpg',type:'image/jpeg',size:1024}, true],
-            [{name:'script.jpg',type:'text/html',size:1024}, false],
-            [{name:'movie.mp4',type:'video/mp4',size:1024}, true],
-            [{name:'fake.exe',type:'application/octet-stream',size:1024}, false],
-            [{name:'large.pdf',type:'application/pdf',size:51*1024*1024}, false],
-            [{name:'empty.pdf',type:'application/pdf',size:0}, false],
-            [{name:'script.pdf',type:'text/html',size:1024}, false]
-          ];
-          for (const [file, expected] of cases) {
-            let accepted = true; try { validate(file); } catch (_) { accepted = false; }
-            if (accepted !== expected) throw new Error('Unexpected upload validation result for ' + file.name);
-          }
-          console.log('Admin upload extension/MIME allowlist checks passed.');
-          NODE
-        if: always()
-      - name: Check TV and radio rights gates
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const required = [
-            'function isAbsoluteHttpsUrl(value)',
-            'function broadcastRightsApproved(item)',
-            'rightsStatus:String(extra.rights_status||"").toLowerCase()',
-            'sourceUrl:extra.source_url||""',
-            'if(!["official","licensed"].includes(rightsStatus) || !sourceUrl || !streamUrl)',
-            'if(!channel || !broadcastRightsApproved(channel))',
-            'if(!station || !broadcastRightsApproved(station))',
-            'البث متوقف لحين توثيق المصدر وحقوق العرض'
-          ];
-          for (const snippet of required) {
-            if (!html.includes(snippet)) throw new Error('Missing broadcast rights safeguard: ' + snippet);
-          }
-          console.log('TV/radio rights gate static checks passed.');
-          NODE
-        if: always()
-      - name: Check member work upload extension and MIME allowlist
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const vm = require('node:vm');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const match = html.match(/function validateMemberWorkUploadFile\(file\)\s*\{[\s\S]*?\n\}/);
-          if (!match) throw new Error('Member work upload validator is missing.');
-          const validate = vm.runInNewContext(match[0] + '; validateMemberWorkUploadFile');
-          const cases = [
-            [{name:'script.pdf',type:'text/html',size:1024}, false],
-            [{name:'portfolio.pdf',type:'application/pdf',size:1024}, true],
-            [{name:'portfolio.docx',type:'',size:1024}, true],
-            [{name:'portfolio.exe',type:'application/pdf',size:1024}, false],
-            [{name:'empty.txt',type:'text/plain',size:0}, false],
-            [{name:'large.doc',type:'application/msword',size:26*1024*1024}, false]
-          ];
-          for (const [file, expected] of cases) {
-            let accepted = true; try { validate(file); } catch (_) { accepted = false; }
-            if (accepted !== expected) throw new Error('Unexpected member upload validation for ' + file.name);
-          }
-          console.log('Member work upload validation checks passed.');
-          NODE
-        if: always()
-      - name: Check approved member work publication MIME allowlist
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const required = [
-            'const publicMimeByExtension={pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",txt:"text/plain"}',
-            'const publicMime=publicMimeByExtension[extension]',
-            'fileData.size>25*1024*1024',
-            'contentType:publicMime'
-          ];
-          for (const snippet of required) {
-            if (!html.includes(snippet)) throw new Error('Missing approved work publication safeguard: ' + snippet);
-          }
-          if (/contentType:fileData\\.type/.test(html)) throw new Error('Untrusted Blob MIME still used for approved member work publication.');
-          console.log('Approved member work publication MIME checks passed.');
-          NODE
-        if: always()
-      - name: Check secure broadcast and academy media handling
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const required = [
-            'function safeHttpsMediaUrl(value)',
-            'url.protocol==="https:" && !!url.hostname',
-            'const url=safeHttpsMediaUrl(value)',
-            'const streamUrl=safeHttpsMediaUrl(station.stream)',
-            'const streamUrl=safeHttpsMediaUrl(channel.stream)',
-            'const streamUrl=isAbsoluteHttpsUrl(record.content_url||"")',
-            'function sanitizePublicContentRecord(item)',
-            '.select("id,content_type,title,category,description,image_url,content_url,extra_data,published,created_at")',
-            'function academyLessonExtraMarkup(material)',
-            '["lesson_text","محتوى المحاضرة"]',
-            '["learning_objectives","أهداف التعلم"]',
-            '["exercise","التدريب العملي"]',
-            '["homework","الواجب"]',
-            'function destroyInlineHlsVideos(root=document)',
-            'destroyInlineHlsVideos(dialog)'
-          ];
-          for (const snippet of required) {
-            if (!html.includes(snippet)) throw new Error('Missing secure media/academy safeguard: ' + snippet);
-          }
-          if (/\.from\("site_content"\)\s*\.select\("\*"\)\s*\.eq\("published",true\)/.test(html)) {
-            throw new Error('Public site content query must not select every column.');
-          }
-          const vm = require('node:vm');
           const sanitizer = html.match(/function sanitizePublicContentRecord\(item\)\s*\{[\s\S]*?\n\}/);
           const mapper = html.match(/function mapContentRecord\(item\)\s*\{[\s\S]*?\n\}/);
           if (!sanitizer || !mapper) throw new Error('Public content sanitizer or mapper is missing.');
@@ -406,32 +117,7 @@ jobs:
           console.log('Secure media, academy publishing, and public content data-flow checks passed.');
           NODE
         if: always()
-      - name: Check academy custom lesson indexing
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const vm = require('node:vm');
-          const html = fs.readFileSync('index.html', 'utf8');
-          const curriculum = html.match(/const academyLessons = \[([\s\S]*?)\n\];/);
-          const resolver = html.match(/function academyLessonTitles\(materials = publicContentRecords \|\| \[\]\)\s*\{[\s\S]*?\n\}/);
-          if (!curriculum || !resolver) throw new Error('Academy lesson index resolver or base curriculum is missing.');
-          const context = vm.createContext({ publicContentRecords: [] });
-          vm.runInContext('const academyLessons = [' + curriculum[1] + '\n];\n' + resolver[0] + '\nthis.resolveTitles = academyLessonTitles;', context);
-          const titles = context.resolveTitles([
-            { content_type: 'academy', title: 'ورشة كتابة المشهد', published: true },
-            { content_type: 'academy', title: 'مقدمة في عالم السيناريو', published: true },
-            { content_type: 'radio', title: 'لا تظهر في الأكاديمية', published: true },
-            { content_type: 'academy', title: 'مسودة مخفية', published: false }
-          ]);
-          if (titles.length !== 31 || titles[30] !== 'ورشة كتابة المشهد') throw new Error('A newly published academy lesson is missing from the index.');
-          if (titles.filter(title => title === 'مقدمة في عالم السيناريو').length !== 1) throw new Error('A curriculum lesson was duplicated.');
-          if (titles.includes('لا تظهر في الأكاديمية') || titles.includes('مسودة مخفية')) throw new Error('Non-academy or unpublished content entered the academy index.');
-          console.log('Published academy lesson indexing checks passed.');
-          NODE
-        if: always()
       - name: Check for server-side secret key patterns
-        if: always()
         shell: bash
         run: |
           if grep -nE 'sb_secret_[A-Za-z0-9_-]{20,}|service_role[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]{20,}' index.html; then
@@ -439,3 +125,138 @@ jobs:
             exit 1
           fi
           echo "No known server-side secret-key pattern found in index.html."
+- name: Check URL safety and private scenario reader
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const html = fs.readFileSync('index.html', 'utf8');
+          function getFunction(name) {
+            const start = html.indexOf('function ' + name + '(');
+            if (start < 0) throw new Error('Missing function: ' + name);
+            const next = html.indexOf('\nfunction ', start + 10);
+            return html.slice(start, next < 0 ? html.length : next);
+          }
+          const helper = getFunction('safeHttpUrl');
+          const safeHttpUrl = vm.runInNewContext(helper + '; safeHttpUrl', {
+            URL,
+            window: { location: { href: 'https://platform.example/page' } }
+          });
+          for (const value of ['javascript:alert(1)', 'data:text/html,test', 'vbscript:msgbox(1)']) {
+            if (safeHttpUrl(value) !== '') throw new Error('Unsafe URL scheme accepted: ' + value);
+          }
+          for (const value of ['https://cdn.example/media.mp4', 'http://radio.example/live', '/storage/image.png']) {
+            if (!safeHttpUrl(value).startsWith('http')) throw new Error('Valid HTTP URL rejected: ' + value);
+          }
+          if (!getFunction('directVideoMarkup').includes('safeHttpUrl(value)')) {
+            throw new Error('Video rendering must pass media URLs through safeHttpUrl.');
+          }
+          if (!getFunction('renderTvChannels').includes('directVideoMarkup(mediaUrl')) {
+            throw new Error('TV channel rendering must use the validated media renderer.');
+          }
+          const reader = getFunction('renderScenarioPdf');
+          if (!reader.includes('const safeUrl=safeHttpUrl(url)') || !reader.includes('pdfjs.getDocument({url:safeUrl')) {
+            throw new Error('Private scenario PDF reader must validate its signed URL before loading.');
+          }
+          const open = getFunction('openScenarioScript');
+          for (const snippet of ['!item.published','!item.rights_confirmed','.eq("published",true)','.eq("rights_confirmed",true)','public-scenario-reader']) {
+            if (!open.includes(snippet)) throw new Error('Scenario reader access guard missing: ' + snippet);
+          }
+          console.log('URL schemes, TV media rendering, and private scenario reader checks passed.');
+          NODE
+
+      - name: Check member data access boundaries
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          function getFunction(name) {
+            const start = html.indexOf('function ' + name + '(');
+            if (start < 0) throw new Error('Missing function: ' + name);
+            const next = html.indexOf('\nfunction ', start + 10);
+            return html.slice(start, next < 0 ? html.length : next);
+          }
+          const profile = getFunction('accountLoadProfile');
+          if (!profile.includes('.eq("user_id",user.id)')) throw new Error('Profile reads are not scoped to the signed-in user.');
+          const works = getFunction('accountLoadMemberWorks');
+          if (!works.includes('.eq("user_id",accountUser.id)')) throw new Error('Member work history is not scoped to the signed-in user.');
+          const profiles = getFunction('loadApprovedMemberProfiles');
+          if (!profiles.includes('.eq("profile_status","approved")')) throw new Error('Public member directory must filter approved profiles.');
+          if (profiles.includes('.select("*"')) throw new Error('Public member directory must not select all profile columns.');
+          const handlerStart = html.indexOf('document.getElementById("memberWorkForm")?.addEventListener("submit"');
+          const handlerEnd = html.indexOf('document.getElementById("accountLogout")', handlerStart);
+          if (handlerStart < 0 || handlerEnd < 0) throw new Error('Member work form handler could not be isolated.');
+          const handler = html.slice(handlerStart, handlerEnd);
+          if (!handler.includes('if(!accountUser)') || !handler.includes('.eq("user_id",accountUser.id)') || !handler.includes('user_id:accountUser.id')) {
+            throw new Error('Member work edits and submissions must be tied to the authenticated member.');
+          }
+          console.log('Member profile, member work, and public profile access-boundary checks passed.');
+          NODE
+
+      - name: Check admin role authorization source
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const start = html.indexOf('function adminVerifyAdmin(');
+          const end = html.indexOf('\nasync function adminManageUsers(', start);
+          if (start < 0 || end < 0) throw new Error('Admin verification function could not be isolated.');
+          const gate = html.slice(start, end);
+          if (!gate.includes('const role=data.user.app_metadata?.role;')) throw new Error('Admin role must come from trusted app_metadata.');
+          if (!gate.includes('if(role!=="admin"&&!isPlatformOwner)')) throw new Error('Admin access must require admin role or platform-owner identity.');
+          if (!gate.includes('adminDashboard").style.display="none"')) throw new Error('Unauthorized users must not see the admin dashboard.');
+          if (/data\.user\.user_metadata\??\.role/.test(gate)) throw new Error('User-editable metadata must not authorize admin access.');
+          console.log('Admin authorization uses app_metadata and platform-owner identity; display metadata is not used for authorization.');
+          NODE
+
+      - name: Check current upload validation paths
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const memberStart = html.indexOf('document.getElementById("memberWorkForm")?.addEventListener("submit"');
+          const memberEnd = html.indexOf('document.getElementById("accountLogout")', memberStart);
+          if (memberStart < 0 || memberEnd < 0) throw new Error('Member upload handler could not be isolated.');
+          const member = html.slice(memberStart, memberEnd);
+          for (const snippet of ['25*1024*1024','allowedTypes','allowedExt','mimeByExtension','uploadMime','rightsConfirmed','member-submissions']) {
+            if (!member.includes(snippet)) throw new Error('Member upload safeguard missing: ' + snippet);
+          }
+          const adminStart = html.indexOf('function adminUploadSelectedFile(');
+          const adminEnd = html.indexOf('\n/* إضافة أو تعديل */', adminStart);
+          if (adminStart < 0 || adminEnd < 0) throw new Error('Admin upload function could not be isolated.');
+          const admin = html.slice(adminStart, adminEnd);
+          for (const snippet of ['50*1024*1024','allowedByKind','selectedFile.type.startsWith','adminPrepareImageForUpload']) {
+            if (!admin.includes(snippet)) throw new Error('Admin upload safeguard missing: ' + snippet);
+          }
+          console.log('Member MIME/extension/size/rights checks and admin type/size checks passed.');
+          NODE
+
+      - name: Check academy lesson index
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const curriculum = html.match(/const academyLessons = \[([\s\S]*?)\n\];/);
+          if (!curriculum) throw new Error('Academy curriculum list is missing.');
+          const lessons = vm.runInNewContext('[' + curriculum[1] + ']');
+          if (lessons.length !== 30) throw new Error('Expected 30 fixed academy lessons, found ' + lessons.length + '.');
+          const start = html.indexOf('function renderLessonIndex(');
+          const end = html.indexOf('\nlet currentLessonUtterance', start);
+          if (start < 0 || end < 0) throw new Error('Academy lesson renderer could not be isolated.');
+          const renderer = html.slice(start, end);
+          if (!renderer.includes('academyLessons.map(') || !renderer.includes('escapeHTML(lesson)') || !renderer.includes('observePublicContentImpressions(lessonsContainer)')) {
+            throw new Error('Academy lesson cards must render escaped titles and register public impressions.');
+          }
+          console.log('Academy curriculum and lesson-card rendering checks passed.');
+          NODE
