@@ -70,6 +70,7 @@ jobs:
           if (failed) process.exit(1);
           NODE
 
+        if: always()
       - name: Check dynamic inline handler arguments
         shell: bash
         run: |
@@ -107,6 +108,7 @@ jobs:
           console.log('Dynamic inline handler arguments passed serialization checks.');
           NODE
 
+        if: always()
       - name: Test URL scheme validation and media URL sinks
         shell: bash
         run: |
@@ -192,6 +194,7 @@ jobs:
           console.log('URL scheme tests and critical media URL sinks passed.');
           NODE
 
+        if: always()
       - name: Check HTML escaping and private reader URL validation
         shell: bash
         run: |
@@ -215,6 +218,7 @@ jobs:
           if (start < 0 || !reader.includes('safeHttpUrl(signed.signedUrl)') || !reader.includes('if(!readerUrl)') || !reader.includes('src="${escapeHTML(readerUrl)}#toolbar=0&navpanes=0&view=FitH"')) throw new Error('Private scenario iframe must validate its signed URL.');
           console.log('HTML escaping and private reader URL checks passed.');
           NODE
+        if: always()
       - name: Check member data access boundaries in client queries
         shell: bash
         run: |
@@ -240,6 +244,7 @@ jobs:
           if (publicProfiles.includes('.select("*"')) throw new Error('Public profile directory must not select all profile columns.');
           console.log('Member client-side access-boundary checks passed. Database RLS still requires independent verification.');
           NODE
+        if: always()
       - name: Check admin dashboard role gate
         shell: bash
         run: |
@@ -255,6 +260,7 @@ jobs:
           if (!gate.includes('adminDashboard").style.display="none"')) throw new Error('Non-admin users must not see the admin dashboard.');
           console.log('Admin dashboard client-side role gate checks passed; database authorization must still be verified independently.');
           NODE
+        if: always()
       - name: Check admin upload extension and MIME allowlist
         shell: bash
         run: |
@@ -280,6 +286,7 @@ jobs:
           }
           console.log('Admin upload extension/MIME allowlist checks passed.');
           NODE
+        if: always()
       - name: Check TV and radio rights gates
         shell: bash
         run: |
@@ -301,6 +308,7 @@ jobs:
           }
           console.log('TV/radio rights gate static checks passed.');
           NODE
+        if: always()
       - name: Check member work upload extension and MIME allowlist
         shell: bash
         run: |
@@ -325,6 +333,7 @@ jobs:
           }
           console.log('Member work upload validation checks passed.');
           NODE
+        if: always()
       - name: Check approved member work publication MIME allowlist
         shell: bash
         run: |
@@ -343,6 +352,7 @@ jobs:
           if (/contentType:fileData\\.type/.test(html)) throw new Error('Untrusted Blob MIME still used for approved member work publication.');
           console.log('Approved member work publication MIME checks passed.');
           NODE
+        if: always()
       - name: Check secure broadcast and academy media handling
         shell: bash
         run: |
@@ -395,6 +405,7 @@ jobs:
           if (!mapped.extra || mapped.extra.lesson_text !== 'درس' || mapped.extra.resources.length !== 1) throw new Error('Academy lesson metadata/resources did not survive public sanitization.');
           console.log('Secure media, academy publishing, and public content data-flow checks passed.');
           NODE
+        if: always()
       - name: Check academy custom lesson indexing
         shell: bash
         run: |
@@ -418,6 +429,7 @@ jobs:
           if (titles.includes('لا تظهر في الأكاديمية') || titles.includes('مسودة مخفية')) throw new Error('Non-academy or unpublished content entered the academy index.');
           console.log('Published academy lesson indexing checks passed.');
           NODE
+        if: always()
       - name: Check for server-side secret key patterns
         shell: bash
         run: |
