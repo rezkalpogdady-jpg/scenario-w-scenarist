@@ -125,7 +125,7 @@ jobs:
             exit 1
           fi
           echo "No known server-side secret-key pattern found in index.html."
-- name: Check URL safety and private scenario reader
+      - name: Check URL safety and private scenario reader
         if: always()
         shell: bash
         run: |
