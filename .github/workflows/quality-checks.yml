@@ -431,6 +431,7 @@ jobs:
           NODE
         if: always()
       - name: Check for server-side secret key patterns
+        if: always()
         shell: bash
         run: |
           if grep -nE 'sb_secret_[A-Za-z0-9_-]{20,}|service_role[[:space:]]*[:=][[:space:]]*["\x27][^"\x27]{20,}' index.html; then
