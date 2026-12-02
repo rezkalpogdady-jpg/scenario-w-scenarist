@@ -87,7 +87,7 @@ jobs:
           done
 
         if: always()
-      - name: Check dynamic inline handler arguments
+      - name: Check public content sanitization and mapping
         shell: bash
         run: |
           node <<'NODE'
