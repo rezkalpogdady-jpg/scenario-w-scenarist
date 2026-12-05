@@ -4813,9 +4813,10 @@ document.getElementById("adminScenarioScriptForm")?.addEventListener("submit",as
       if(uploadError)throw uploadError;
     }
     if(posterFile){
-      const ext=(posterFile.name.match(/\.(jpe?g|png|webp)$/i)||[])[1]?.toLowerCase()||(posterFile.type==="image/png"?"png":posterFile.type==="image/webp"?"webp":"jpg");
+      const optimizedPoster=await adminPrepareImageForUpload(posterFile);
+      const ext=optimizedPoster.type==="image/webp"?"webp":(optimizedPoster.name.match(/\.(jpe?g|png|webp)$/i)||[])[1]?.toLowerCase()||(optimizedPoster.type==="image/png"?"png":"jpg");
       posterPath=`posters/${crypto.randomUUID()}.${ext}`;uploadedPosterPath=posterPath;
-      const {error:posterUploadError}=await adminSupabase.storage.from("scenario-scripts").upload(posterPath,posterFile,{upsert:false,contentType:posterFile.type||"image/jpeg",cacheControl:"3600"});
+      const {error:posterUploadError}=await adminSupabase.storage.from("scenario-scripts").upload(posterPath,optimizedPoster,{upsert:false,contentType:optimizedPoster.type||"image/jpeg",cacheControl:"31536000"});
       if(posterUploadError)throw posterUploadError;
     }
     const rightsNote=document.getElementById("adminScenarioScriptRightsNote").value.trim()||null;
@@ -4841,7 +4842,7 @@ const client=scenarioLibraryClient();
 const posterPaths=[...new Set(records.map(item=>item.poster_path).filter(Boolean))];
 const posterUrls=new Map();
 if(posterPaths.length){
-  const {data:posters,error:posterError}=await client.storage.from("scenario-scripts").createSignedUrls(posterPaths,3600);
+  const {data:posters,error:posterError}=await client.storage.from("scenario-scripts").createSignedUrls(posterPaths,86400);
   if(posterError)console.warn("تعذر تجهيز أفيشات مكتبة السيناريوهات:",posterError);
   (posters||[]).forEach(poster=>{if(poster.path&&poster.signedUrl)posterUrls.set(poster.path,poster.signedUrl);});
 }
@@ -7051,9 +7052,12 @@ function adminToggleInlinePublish(id){
 async function adminInlineUpload(file,bucket,folder,limit){
  if(!file)return null;
  if(file.size>limit)throw new Error('حجم الملف أكبر من الحد المسموح.');
+ // Compress supported images before upload; retain the original automatically if optimization fails or grows the file.
+ const uploadFile=file.type&&file.type.startsWith('image/')?await adminPrepareImageForUpload(file):file;
  // Use an ASCII-only storage object key; keep the original filename in the form/database metadata.
  const path=folder+'/'+crypto.randomUUID();
- const {data,error}=await adminSupabase.storage.from(bucket).upload(path,file,{upsert:false,contentType:file.type||'application/octet-stream',cacheControl:'3600'});
+ const imageUpload=!!(uploadFile.type&&uploadFile.type.startsWith('image/'));
+ const {data,error}=await adminSupabase.storage.from(bucket).upload(path,uploadFile,{upsert:false,contentType:uploadFile.type||'application/octet-stream',cacheControl:imageUpload?'31536000':'3600'});
  if(error)throw error;
  return {path,url:adminSupabase.storage.from(bucket).getPublicUrl(path).data.publicUrl};
 }
