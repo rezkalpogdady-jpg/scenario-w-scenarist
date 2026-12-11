@@ -1785,7 +1785,7 @@ document.getElementById("talentCategory")?.addEventListener("change",renderTalen
 
   <div id="crimeStoryModal" role="dialog" aria-modal="true" aria-labelledby="crimeStoryModalTitle" style="display:none;position:fixed;inset:0;z-index:10050;background:#000d;padding:18px;overflow-y:auto" onclick="if(event.target===this)closeCrimeStory()">
     <article style="max-width:850px;margin:24px auto;background:var(--panel);border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 18px 55px #000b">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)"><h3 id="crimeStoryModalTitle" style="margin:0;color:var(--gold)">تفاصيل القضية</h3><button class="btn" type="button" onclick="closeCrimeStory()" aria-label="إغلاق الحكاية">إغلاق ✕</button></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);flex-wrap:wrap"><h3 id="crimeStoryModalTitle" style="margin:0;color:var(--gold)">تفاصيل القضية</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" onclick="copyCrimeStoryText()">نسخ نص القضية</button><button class="btn" type="button" onclick="closeCrimeStory()" aria-label="إغلاق الحكاية">إغلاق ✕</button></div></div>
       <div id="crimeStoryModalBody" style="padding:18px"></div>
     </article>
   </div>
@@ -2005,6 +2005,30 @@ async function openCrimeStory(key){
   const actions=canManage?'<div class="story-modal-admin-actions"><button class="btn primary" type="button" data-crime-modal-edit="'+escapeHTML(idValue)+'">تعديل القصة</button><button class="btn" type="button" data-crime-modal-delete="'+escapeHTML(idValue)+'">حذف القصة</button></div>':"";
   body.innerHTML=image+'<p style="color:var(--gold);font-size:13px">'+escapeHTML(item.category||"قضية")+'</p><div class="crime-story-full-text" style="white-space:pre-wrap;line-height:1.95;overflow-wrap:anywhere">'+escapeHTML(storyText)+'</div>'+note+source+comments+actions;
   modal.style.display="block";document.body.style.overflow="hidden";
+}
+async function copyCrimeStoryText(){
+  const body=document.getElementById("crimeStoryModalBody");
+  const title=document.getElementById("crimeStoryModalTitle");
+  if(!body)return;
+  const textToCopy=[title?.innerText||"",body.querySelector(".crime-story-full-text")?.innerText||body.innerText||""].filter(Boolean).join("\n\n");
+  if(!textToCopy.trim())return;
+  try{
+    if(navigator.clipboard&&window.isSecureContext){
+      await navigator.clipboard.writeText(textToCopy);
+    }else{
+      const area=document.createElement("textarea");
+      area.value=textToCopy;area.setAttribute("readonly","");
+      area.style.position="fixed";area.style.opacity="0";area.style.top="0";area.style.left="-9999px";
+      document.body.appendChild(area);area.focus();area.select();
+      const copied=document.execCommand("copy");area.remove();
+      if(!copied)throw new Error("copy command failed");
+    }
+    const button=document.querySelector('#crimeStoryModal button[onclick="copyCrimeStoryText()"]');
+    if(button){button.textContent="تم النسخ ✓";setTimeout(()=>button.textContent="نسخ نص القضية",1800);}
+  }catch(error){
+    alert("تعذر النسخ تلقائيًا. حاول تحديد النص ونسخه يدويًا.");
+    console.warn("تعذر نسخ نص القضية:",error);
+  }
 }
 async function loadCrimeStoryComments(button){
   const section=button?.closest("[data-crime-comments]");
