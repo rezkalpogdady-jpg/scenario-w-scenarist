@@ -7410,12 +7410,14 @@ if(typeof adminSession!=='undefined'&&adminSession)adminSetInlinePublishingVisib
 </script>
 
 <style id="stories-copy-protection-style">
-/* حماية مؤقتة لقسم الجرائم والحكايات فقط */
+/* السماح بتحديد ونسخ النصوص في قسم الجرائم والحكايات */
 #stories #storiesItems,
-#crimeStoryModalBody{
-  -webkit-user-select:none!important;
-  user-select:none!important;
-  -webkit-touch-callout:none!important;
+#stories #storiesItems *,
+#crimeStoryModalBody,
+#crimeStoryModalBody *{
+  -webkit-user-select:text!important;
+  user-select:text!important;
+  -webkit-touch-callout:default!important;
 }
 #stories #storiesItems img,
 #crimeStoryModalBody img{
@@ -7446,35 +7448,6 @@ if(typeof adminSession!=='undefined'&&adminSession)adminSetInlinePublishingVisib
 #crimeStoryModalBody>*{position:relative;z-index:1}
 #crimeStoryModalBody::after{z-index:3;opacity:.11}
 </style>
-<script id="stories-copy-protection-script">
-(()=>{
-  const protectedReadingArea=target=>{
-    if(!(target instanceof Element))return false;
-    if(target.closest('input,textarea,select,button,a,[contenteditable="true"]'))return false;
-    return !!target.closest('#stories #storiesItems, #crimeStoryModalBody');
-  };
-  document.addEventListener('contextmenu',event=>{
-    if(protectedReadingArea(event.target))event.preventDefault();
-  },true);
-  document.addEventListener('copy',event=>{
-    if(protectedReadingArea(event.target))event.preventDefault();
-  },true);
-  document.addEventListener('cut',event=>{
-    if(protectedReadingArea(event.target))event.preventDefault();
-  },true);
-  document.addEventListener('selectstart',event=>{
-    if(protectedReadingArea(event.target))event.preventDefault();
-  },true);
-  document.addEventListener('dragstart',event=>{
-    if(protectedReadingArea(event.target))event.preventDefault();
-  },true);
-  document.addEventListener('keydown',event=>{
-    if(!protectedReadingArea(event.target))return;
-    const key=(event.key||'').toLowerCase();
-    if((event.ctrlKey||event.metaKey)&&['c','x','s','p','a'].includes(key))event.preventDefault();
-  },true);
-})();
-</script>
 
 
 <style id="crime-stories-single-list-style">
