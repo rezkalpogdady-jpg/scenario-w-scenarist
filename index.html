@@ -4051,7 +4051,7 @@ async function adminVerifyAdmin(session){
 
   if(role!=="admin"&&!isPlatformOwner){
     /* لا تسجّل خروج العضو العادي؛ عميل الحسابات ولوحة الإدارة مشترك */
-    adminSession=null;
+    adminSession=null;adminCanManageAdmins=false;
     document.getElementById("adminDashboard").style.display="none";
     document.getElementById("adminLoginPanel").style.display="block";
     adminSetMessage("adminLoginMessage",
