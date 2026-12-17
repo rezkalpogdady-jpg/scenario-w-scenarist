@@ -1785,7 +1785,7 @@ document.getElementById("talentCategory")?.addEventListener("change",renderTalen
 
   <div id="crimeStoryModal" role="dialog" aria-modal="true" aria-labelledby="crimeStoryModalTitle" style="display:none;position:fixed;inset:0;z-index:10050;background:#000d;padding:18px;overflow-y:auto" onclick="if(event.target===this)closeCrimeStory()">
     <article style="max-width:850px;margin:24px auto;background:var(--panel);border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 18px 55px #000b">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);flex-wrap:wrap"><h3 id="crimeStoryModalTitle" style="margin:0;color:var(--gold)">تفاصيل القضية</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" onclick="copyCrimeStoryText()">نسخ نص القضية</button><button class="btn" type="button" onclick="closeCrimeStory()" aria-label="إغلاق الحكاية">إغلاق ✕</button></div></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);flex-wrap:wrap"><h3 id="crimeStoryModalTitle" style="margin:0;color:var(--gold)">تفاصيل القضية</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="crimeStoryCopyButton" class="btn primary" type="button" onclick="copyCrimeStoryText()" hidden>نسخ نص القضية</button><button class="btn" type="button" onclick="closeCrimeStory()" aria-label="إغلاق الحكاية">إغلاق ✕</button></div></div>
       <div id="crimeStoryModalBody" style="padding:18px"></div>
     </article>
   </div>
@@ -2000,6 +2000,7 @@ async function openCrimeStory(key){
   const note=item.extra?.editor_note?'<p style="padding:12px;border-right:3px solid var(--gold);background:var(--panel);white-space:pre-line">'+escapeHTML(item.extra.editor_note)+'</p>':"";
   const idValue=String(item.id);
   const canManage=!!adminSession&&!!adminSupabase;
+  const copyButton=document.getElementById("crimeStoryCopyButton");if(copyButton)copyButton.hidden=!adminCanManageAdmins;
   const storyText=item.content||item.story||item.fullText||item.extra?.content||item.extra?.story_text||item.extra?.full_text||item.description||item.summary||"لا توجد تفاصيل إضافية لهذه القضية.";
   const comments=crimeStoryCommentsMarkup(item);
   const actions=canManage?'<div class="story-modal-admin-actions"><button class="btn primary" type="button" data-crime-modal-edit="'+escapeHTML(idValue)+'">تعديل القصة</button><button class="btn" type="button" data-crime-modal-delete="'+escapeHTML(idValue)+'">حذف القصة</button></div>':"";
@@ -2007,6 +2008,7 @@ async function openCrimeStory(key){
   modal.style.display="block";document.body.style.overflow="hidden";
 }
 async function copyCrimeStoryText(){
+  if(!adminSession||!adminCanManageAdmins){alert("نسخ نص القضية متاح لمالك المنصة فقط.");return;}
   const body=document.getElementById("crimeStoryModalBody");
   const title=document.getElementById("crimeStoryModalTitle");
   if(!body)return;
@@ -4036,7 +4038,7 @@ async function adminVerifyAdmin(session){
   }
 
   if(error || !data?.user){
-    adminSession=null;
+    adminSession=null;adminCanManageAdmins=false;document.body.classList.remove("scenario-owner-copy");
     document.getElementById("adminDashboard").style.display="none";
     document.getElementById("adminLoginPanel").style.display="block";
     adminSetMessage("adminLoginMessage","تعذر التحقق من الحساب. سجّل الدخول بحساب المدير.");
@@ -4045,6 +4047,7 @@ async function adminVerifyAdmin(session){
 
   const role=data.user.app_metadata?.role;
   const isPlatformOwner=data.user.id===PLATFORM_OWNER_USER_ID;
+  document.body.classList.toggle("scenario-owner-copy",isPlatformOwner);
 
   if(role!=="admin"&&!isPlatformOwner){
     /* لا تسجّل خروج العضو العادي؛ عميل الحسابات ولوحة الإدارة مشترك */
@@ -4633,7 +4636,7 @@ adminConfigureSponsorForm();
 document.getElementById("adminLogout")?.addEventListener("click",async()=>{
   if(adminSupabase) await adminSupabase.auth.signOut();
 
-  adminSession=null;
+  adminSession=null;adminCanManageAdmins=false;document.body.classList.remove("scenario-owner-copy");
   adminRecords=[];
   const editor=document.getElementById("adminContentEditorWrap");if(editor)editor.style.display="none";
   if(typeof adminSetInlinePublishingVisible==="function")adminSetInlinePublishingVisible(false);
@@ -7435,13 +7438,21 @@ if(typeof adminSession!=='undefined'&&adminSession)adminSetInlinePublishingVisib
 
 <style id="stories-copy-protection-style">
 /* السماح بتحديد ونسخ النصوص في قسم الجرائم والحكايات */
-#stories #storiesItems,
-#stories #storiesItems *,
-#crimeStoryModalBody,
-#crimeStoryModalBody *{
+body.scenario-owner-copy #stories #storiesItems,
+body.scenario-owner-copy #stories #storiesItems *,
+body.scenario-owner-copy #crimeStoryModalBody,
+body.scenario-owner-copy #crimeStoryModalBody *{
   -webkit-user-select:text!important;
   user-select:text!important;
   -webkit-touch-callout:default!important;
+}
+body:not(.scenario-owner-copy) #stories #storiesItems,
+body:not(.scenario-owner-copy) #stories #storiesItems *,
+body:not(.scenario-owner-copy) #crimeStoryModalBody,
+body:not(.scenario-owner-copy) #crimeStoryModalBody *{
+  -webkit-user-select:none!important;
+  user-select:none!important;
+  -webkit-touch-callout:none!important;
 }
 #stories #storiesItems img,
 #crimeStoryModalBody img{
