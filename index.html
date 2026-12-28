@@ -4959,6 +4959,7 @@ async function renderScenarioPdf(frame,url,titleText,downloadLabel){
   }catch(error){if(frame.dataset.readerToken!==token)return;status.textContent="تعذر عرض الملف داخل القارئ: "+(error.message||"خطأ غير معروف");}
 }
 async function openLegacyScenario(index){
+  activeScenarioScriptId=null;const downloadButton=document.getElementById("scenarioReaderDownload");if(downloadButton)downloadButton.style.display="none";
   const item=scenarioLibrary[Number(index)];if(!item||!item.file)return;
   const frame=showScenarioReader(item.title,`الكاتب: ${item.author||"غير محدد"} • قراءة داخل المنصة`);if(!frame)return;
   try{await renderScenarioPdf(frame,item.file,item.title,"");}
