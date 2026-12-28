@@ -977,7 +977,7 @@ showPage(requestedPage&&requestedPage.classList.contains("page")?requestedSectio
   <div id="scenarioReader" class="panel" role="dialog" aria-modal="true" aria-labelledby="scenarioReaderTitle" style="display:none;margin-top:20px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div><h3 id="scenarioReaderTitle" style="color:var(--gold);margin:0">قارئ السيناريو</h3><p id="scenarioReaderNotice" style="font-size:12px;color:var(--muted)">قراءة مخصصة لأعضاء المنصة.</p></div>
-      <button class="btn" type="button" onclick="closeScenarioReader()">إغلاق القراءة</button>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button id="scenarioReaderDownload" class="btn primary" type="button" onclick="downloadCurrentScenario()" style="display:none">تنزيل السيناريو</button><span id="scenarioReaderDownloadStatus" role="status" style="font-size:12px;color:var(--muted)"></span><button class="btn" type="button" onclick="closeScenarioReader()">إغلاق القراءة</button></div>
     </div>
     <div id="scenarioReaderPoster" style="display:none;margin:16px auto 20px;text-align:center"><p style="color:var(--gold);margin:0 0 10px">أفيش الفيلم</p><img id="scenarioReaderPosterImage" alt="أفيش الفيلم" style="display:block;max-width:min(100%,380px);max-height:560px;width:auto;height:auto;object-fit:contain;margin:0 auto;border-radius:8px;box-shadow:0 5px 24px #0008"></div>
     <div id="scenarioReaderFrame" style="margin-top:12px;min-height:65vh;background:#111;border-radius:8px;overflow:hidden"></div>
@@ -4893,10 +4893,14 @@ ${item.poster_url?`<img class="scenario-poster-image" src="${escapeHTML(item.pos
   if(!cards.length){box.innerHTML='<div class="panel" style="grid-column:1/-1;text-align:center"><h3 style="color:var(--gold)">مكتبة السيناريوهات</h3><p>لا توجد أعمال منشورة تطابق البحث حاليًا.</p></div>';return;}
   box.innerHTML=cards.join("");
 }
+let activeScenarioScriptId=null;
 function showScenarioReader(titleText,noticeText){
   const modal=document.getElementById("scenarioReader"),frame=document.getElementById("scenarioReaderFrame"),title=document.getElementById("scenarioReaderTitle"),notice=document.getElementById("scenarioReaderNotice");
   if(!modal||!frame)return null;
   title.textContent=titleText||"قارئ السيناريو";notice.textContent=noticeText||"جارٍ تجهيز القراءة...";
+  const downloadButton=document.getElementById("scenarioReaderDownload"),downloadStatus=document.getElementById("scenarioReaderDownloadStatus");
+  if(downloadButton)downloadButton.style.display=(activeScenarioScriptId&&accountUser)?"inline-flex":"none";
+  if(downloadStatus)downloadStatus.textContent="";
   const posterBox=document.getElementById("scenarioReaderPoster"),posterImage=document.getElementById("scenarioReaderPosterImage");if(posterBox)posterBox.style.display="none";if(posterImage)posterImage.removeAttribute("src");
   frame.innerHTML='<div role="status" style="padding:28px;color:white;text-align:center"><p>جارٍ تحميل صفحات السيناريو...</p><div style="height:5px;max-width:220px;margin:14px auto;background:#444;border-radius:9px;overflow:hidden"><div style="height:100%;width:45%;background:var(--gold);animation:scenarioReaderPulse 1.2s ease-in-out infinite alternate"></div></div></div>';
   modal.style.display="block";modal.scrollIntoView({behavior:"smooth",block:"start"});return frame;
@@ -4962,6 +4966,7 @@ async function openLegacyScenario(index){
 }
 async function openScenarioScript(id){
   const item=scenarioScriptRecords.find(x=>String(x.id)===String(id));if(!item||!item.published||!item.rights_confirmed)return;
+  activeScenarioScriptId=String(id);
   recordPublicContentEvent("scenario",id,"open");
   const frame=showScenarioReader(item.title,`المؤلف: ${item.author||"غير محدد"} • قراءة عامة متاحة للجميع`);if(!frame)return;
   try{
@@ -4980,7 +4985,25 @@ async function openScenarioScript(id){
     const notice=document.getElementById("scenarioReaderNotice");if(notice)notice.textContent=`المؤلف: ${item.author||"غير محدد"} • القراءة داخل المنصة فقط.`;
   }catch(error){frame.innerHTML=`<div style="padding:24px;color:white;text-align:center"><p>تعذرت إتاحة القراءة: ${escapeHTML(error.message||"تأكد من تسجيل الدخول وإعداد مساحة الملفات الخاصة.")}</p><button class="btn" type="button" onclick="closeScenarioReader()">إغلاق</button></div>`;}
 }
-function closeScenarioReader(){const modal=document.getElementById("scenarioReader"),frame=document.getElementById("scenarioReaderFrame"),posterBox=document.getElementById("scenarioReaderPoster"),posterImage=document.getElementById("scenarioReaderPosterImage");if(frame)frame.innerHTML="";if(posterBox)posterBox.style.display="none";if(posterImage)posterImage.removeAttribute("src");if(modal)modal.style.display="none";}
+async function downloadCurrentScenario(){
+  const id=activeScenarioScriptId,button=document.getElementById("scenarioReaderDownload"),status=document.getElementById("scenarioReaderDownloadStatus");
+  if(!id||!button)return;
+  const originalText=button.textContent;
+  try{
+    button.disabled=true;button.textContent="جارٍ تجهيز التنزيل...";if(status)status.textContent="";
+    const client=scenarioLibraryClient();
+    const {data:sessionData,error:sessionError}=await client.auth.getSession();
+    if(sessionError||!sessionData?.session?.access_token)throw new Error("سجّل الدخول بعضويتك أولًا لتنزيل السيناريو.");
+    const {data,error}=await client.functions.invoke("member-scenario-download",{body:{scenario_id:id}});
+    if(error)throw error;
+    const url=safeHttpUrl(data?.signedUrl);if(!url)throw new Error("تعذر تجهيز رابط التنزيل.");
+    const link=document.createElement("a");link.href=url;link.rel="noopener";link.style.display="none";document.body.appendChild(link);link.click();link.remove();
+    if(status)status.textContent="بدأ تنزيل الملف.";
+  }catch(error){
+    if(status)status.textContent=error.message||"تعذر تنزيل السيناريو.";
+  }finally{button.disabled=false;button.textContent=originalText;}
+}
+function closeScenarioReader(){activeScenarioScriptId=null;const button=document.getElementById("scenarioReaderDownload");if(button)button.style.display="none";const modal=document.getElementById("scenarioReader"),frame=document.getElementById("scenarioReaderFrame"),posterBox=document.getElementById("scenarioReaderPoster"),posterImage=document.getElementById("scenarioReaderPosterImage");if(frame)frame.innerHTML="";if(posterBox)posterBox.style.display="none";if(posterImage)posterImage.removeAttribute("src");if(modal)modal.style.display="none";}
 document.addEventListener("keydown",event=>{if(event.key==="Escape"){const reader=document.getElementById("scenarioReader");if(reader&&reader.style.display!=="none")closeScenarioReader();}});
 document.getElementById("librarySearch")?.addEventListener("input",()=>{renderLibrary();renderScenarioScriptCards();});
 document.getElementById("libraryCategory")?.addEventListener("change",()=>{renderLibrary();renderScenarioScriptCards();});
