@@ -175,3 +175,40 @@ grant execute on function public.get_guest_contact_conversation(uuid, text) to a
 grant execute on function public.add_guest_contact_reply(uuid, text, text) to anon, authenticated;
 
 grant select, insert on public.platform_contact_replies to authenticated;
+
+-- Notify the member automatically when an administrator replies.
+create or replace function private.notify_member_contact_reply()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private
+as $$
+declare
+  v_owner uuid;
+  v_subject text;
+begin
+  if new.sender_type <> 'admin' then
+    return new;
+  end if;
+
+  select owner_user_id, subject
+    into v_owner, v_subject
+  from public.platform_contact_messages
+  where id = new.message_id;
+
+  if v_owner is not null then
+    insert into public.member_notifications
+      (user_id, notification_type, title, message, is_read)
+    values
+      (v_owner, 'contact_reply', 'وصل رد جديد من إدارة سيناريو وسيناريست',
+       'تم الرد على رسالتك: ' || coalesce(v_subject, 'رسالتك') || '. افتح حسابك لمتابعة المحادثة.',
+       false);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists platform_contact_reply_member_notification on public.platform_contact_replies;
+create trigger platform_contact_reply_member_notification
+after insert on public.platform_contact_replies
+for each row execute function private.notify_member_contact_reply();
