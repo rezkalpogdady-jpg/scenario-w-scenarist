@@ -54,7 +54,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const messageResponse = await fetch(
-      `${supabaseUrl}/rest/v1/platform_contact_messages?id=eq.${encodeURIComponent(messageId)}&select=id,email,subject,owner_user_id`,
+      `${supabaseUrl}/rest/v1/platform_contact_messages?id=eq.${encodeURIComponent(messageId)}&select=id,email,subject,owner_user_id,conversation_token_hash,conversation_token_expires_at`,
       { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } },
     );
     if (!messageResponse.ok) return json({ error: "تعذر تحميل بيانات الرسالة." }, 500);
@@ -102,7 +102,24 @@ Deno.serve(async (req: Request) => {
     if (!emailResponse.ok) {
       const detail = await emailResponse.text();
       console.error("Resend error:", detail);
-      return json({ error: "تم حفظ رابط المحادثة، لكن تعذر إرسال البريد. تحقق من إعداد مزود البريد." }, 502);
+      // Restore the previous valid token if the provider rejects the email.
+      await fetch(
+        `${supabaseUrl}/rest/v1/platform_contact_messages?id=eq.${encodeURIComponent(messageId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal",
+          },
+          body: JSON.stringify({
+            conversation_token_hash: message.conversation_token_hash,
+            conversation_token_expires_at: message.conversation_token_expires_at,
+          }),
+        },
+      );
+      return json({ error: "تعذر إرسال البريد؛ احتفظنا برابط المحادثة السابق إذا كان لا يزال صالحًا." }, 502);
     }
 
     return json({ ok: true });
