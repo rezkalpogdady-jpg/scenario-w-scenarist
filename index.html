@@ -3895,7 +3895,8 @@ async function adminLoadContactMessages(){
       "<p style='white-space:pre-wrap'>"+adminEscapeContact(item.message)+"</p>"+
       "<small style='color:var(--muted)'>"+adminEscapeContact(date)+"</small>"+
       "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px'>"+
-      (item.status!=="read"?"<button class='btn primary' type='button' onclick=\"adminSetContactStatus('"+id+"','read')\">تمت القراءة</button>":"")+
+      "<a class='btn primary' href='mailto:"+encodeURIComponent(item.email)+"?subject="+encodeURIComponent("رد إدارة سيناريو وسيناريست: "+String(item.subject||""))+"&body="+encodeURIComponent("مرحبًا "+String(item.name||"")+"،\\n\\nشكرًا لتواصلك مع سيناريو وسيناريست.\\n\\n")+"' aria-label='الرد على رسالة "+adminEscapeContact(item.name)+" عبر البريد الإلكتروني'>الرد عبر البريد الإلكتروني</a>"+
+      (item.status!=="read"?"<button class='btn' type='button' onclick=\"adminSetContactStatus('"+id+"','read')\">تمت القراءة</button>":"")+
       (item.status!=="archived"?"<button class='btn' type='button' onclick=\"adminSetContactStatus('"+id+"','archived')\">أرشفة</button>":"")+
       "</div></div></article>";
   }).join("");
