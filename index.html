@@ -2853,6 +2853,13 @@ document.getElementById("ideasFilter")?.addEventListener("change",renderIdeas);
   <div class="panel" id="accountProfilePanel" style="display:none">
     <h3 style="color:var(--gold)">ملفي الشخصي</h3>
     <p id="accountProfileSummary"></p>
+    <div class="panel" id="memberContactConversationsPanel" style="margin:14px 0">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <h3 style="color:var(--gold);margin:0">رسائلي مع إدارة الموقع</h3>
+        <button class="btn" type="button" id="memberContactConversationsRefresh">تحديث المحادثات</button>
+      </div>
+      <div id="memberContactConversationsList" aria-live="polite" style="margin-top:12px">جارٍ تحميل محادثاتك...</div>
+    </div>
     <div class="panel" id="memberNotificationsPanel" style="margin:14px 0">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <h3 style="color:var(--gold);margin:0">إشعاراتي <span id="memberNotificationCount" class="admin-status"></span></h3>
@@ -3111,6 +3118,7 @@ function accountShowUser(user,profile){
   if(profilePanel) profilePanel.style.display=user?"block":"none";
   if(memberPanel) memberPanel.style.display=user?"block":"none";
   if(!user) return;
+  accountLoadContactConversations();
   const metadata=user.user_metadata||{};
   const displayName=profile?.display_name || metadata.display_name || metadata.full_name || metadata.name || "عضو المنصة";
   const accountType=profile?.account_type || metadata.account_type || "";
@@ -3323,6 +3331,39 @@ document.getElementById("accountProfileForm")?.addEventListener("submit",async f
   finally{button.disabled=false;}
 });
 let editingMemberWorkId = null;
+async function accountLoadContactConversations(){
+  const box=document.getElementById("memberContactConversationsList");
+  if(!box || !accountUser)return;
+  box.textContent="جارٍ تحميل محادثاتك...";
+  const {data,error}=await accountClient().from("platform_contact_messages")
+    .select("id,subject,message,status,created_at")
+    .eq("owner_user_id",accountUser.id).order("created_at",{ascending:false}).limit(30);
+  if(error){box.textContent="تعذر تحميل محادثاتك: "+error.message;return;}
+  if(!data?.length){box.textContent="لا توجد محادثات مرتبطة بعضويتك حتى الآن.";return;}
+  const ids=data.map(row=>row.id);
+  const {data:replies,error:replyError}=await accountClient().from("platform_contact_replies")
+    .select("id,message_id,sender_type,body,created_at").in("message_id",ids).order("created_at",{ascending:true});
+  if(replyError){box.textContent="تعذر تحميل ردود المحادثات: "+replyError.message;return;}
+  const grouped={};(replies||[]).forEach(row=>{(grouped[row.message_id] ||= []).push(row);});
+  box.innerHTML=data.map(row=>{
+    const thread=(grouped[row.id]||[]).map(reply=>
+      "<div class='admin-item' style='margin:8px 0'><strong>"+(reply.sender_type==="admin"?"إدارة الموقع":"أنت")+"</strong><p style='white-space:pre-wrap'>"+escapeHTML(reply.body)+"</p><small>"+new Date(reply.created_at).toLocaleString("ar-EG")+"</small></div>"
+    ).join("");
+    return "<article class='admin-item' style='margin-bottom:12px'><h4>"+escapeHTML(row.subject)+"</h4><p style='white-space:pre-wrap'>"+escapeHTML(row.message)+"</p><small>"+new Date(row.created_at).toLocaleString("ar-EG")+"</small><h4 style='color:var(--gold)'>الردود</h4>"+(thread||"<p>لم يصل رد بعد.</p>")+"<textarea id='memberContactReply_"+row.id+"' maxlength='5000' placeholder='اكتب ردك هنا'></textarea><button class='btn primary' type='button' onclick=\"accountSendContactReply('"+row.id+"')\">إرسال الرد</button></article>";
+  }).join("");
+}
+async function accountSendContactReply(messageId){
+  if(!accountUser || !messageId)return;
+  const field=document.getElementById("memberContactReply_"+messageId);
+  const body=field?.value.trim();if(!body){accountMessage("اكتب ردك أولًا.");return;}
+  const {error}=await accountClient().from("platform_contact_replies").insert({
+    message_id:messageId,sender_type:"member",sender_user_id:accountUser.id,body
+  });
+  if(error){accountMessage("تعذر إرسال الرد: "+error.message);return;}
+  field.value="";accountMessage("تم إرسال ردك داخل المحادثة.");await accountLoadContactConversations();
+}
+document.getElementById("memberContactConversationsRefresh")?.addEventListener("click",accountLoadContactConversations);
+
 async function accountLoadNotifications(){
   const box=document.getElementById("memberNotificationsList");
   const count=document.getElementById("memberNotificationCount");
@@ -3885,20 +3926,49 @@ async function adminLoadContactMessages(){
     box.innerHTML="<div class='panel'>لا توجد رسائل حتى الآن.</div>";
     return;
   }
+  const ids=data.map(item=>item.id);
+  const {data:replyRows,error:replyError}=await adminSupabase.from("platform_contact_replies")
+    .select("id,message_id,sender_type,body,created_at").in("message_id",ids).order("created_at",{ascending:true});
+  if(replyError){
+    box.innerHTML="<div class='panel'>تم تحميل الرسائل، لكن تعذر تحميل الردود: "+adminEscapeContact(replyError.message)+"</div>";
+    return;
+  }
+  const grouped={};
+  (replyRows||[]).forEach(reply=>{(grouped[reply.message_id] ||= []).push(reply);});
   box.innerHTML=data.map(item=>{
     const id=adminEscapeContact(item.id);
     const status=item.status==="new"?"جديدة":item.status==="read"?"مقروءة":"مؤرشفة";
     const date=new Date(item.created_at).toLocaleString("ar-EG");
+    const replies=(grouped[item.id]||[]).map(reply=>
+      "<div class='admin-item' style='margin:8px 0'><strong>"+(reply.sender_type==="admin"?"إدارة الموقع":reply.sender_type==="member"?"العضو":"الزائر")+"</strong>"+
+      "<p style='white-space:pre-wrap;margin:6px 0'>"+adminEscapeContact(reply.body)+"</p><small>"+adminEscapeContact(new Date(reply.created_at).toLocaleString("ar-EG"))+"</small></div>"
+    ).join("");
     return "<article class='feature'><div class='feature-content'>"+
       "<div style='display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap'><h3>"+adminEscapeContact(item.subject)+"</h3><span>"+status+"</span></div>"+
-      "<p><strong>"+adminEscapeContact(item.name)+"</strong> · <a href='mailto:"+encodeURIComponent(item.email)+"'>"+adminEscapeContact(item.email)+"</a></p>"+
+      "<p><strong>"+adminEscapeContact(item.name)+"</strong> · "+adminEscapeContact(item.email)+"</p>"+
       "<p style='white-space:pre-wrap'>"+adminEscapeContact(item.message)+"</p>"+
       "<small style='color:var(--muted)'>"+adminEscapeContact(date)+"</small>"+
-      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px'>"+
-      (item.status!=="read"?"<button class='btn primary' type='button' onclick=\"adminSetContactStatus('"+id+"','read')\">تمت القراءة</button>":"")+
+      "<h4 style='color:var(--gold);margin:14px 0 6px'>المحادثة والردود</h4>"+(replies||"<p class='muted'>لا توجد ردود بعد.</p>")+
+      "<textarea id='adminContactReply_"+id+"' maxlength='5000' placeholder='اكتب رد الإدارة هنا'></textarea>"+
+      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:10px'>"+
+      "<button class='btn primary' type='button' onclick=\"adminSendContactReply('"+id+"')\">إرسال الرد داخل المحادثة</button>"+
+      (item.status!=="read"?"<button class='btn' type='button' onclick=\"adminSetContactStatus('"+id+"','read')\">تمت القراءة</button>":"")+
       (item.status!=="archived"?"<button class='btn' type='button' onclick=\"adminSetContactStatus('"+id+"','archived')\">أرشفة</button>":"")+
       "</div></div></article>";
   }).join("");
+}
+async function adminSendContactReply(id){
+  if(!adminSupabase || !adminSession || !id) return;
+  const field=document.getElementById("adminContactReply_"+id);
+  const body=field?.value.trim();
+  if(!body){alert("اكتب الرد أولًا.");return;}
+  const {error}=await adminSupabase.from("platform_contact_replies").insert({
+    message_id:id,sender_type:"admin",sender_user_id:adminSession.user.id,body
+  });
+  if(error){alert("تعذر حفظ الرد: "+error.message);return;}
+  field.value="";
+  await adminSupabase.from("platform_contact_messages").update({status:"read",updated_at:new Date().toISOString()}).eq("id",id);
+  await adminLoadContactMessages();
 }
 async function adminSetContactStatus(id,status){
   if(!adminSupabase || !adminSession || !["read","archived"].includes(status)) return;
@@ -3929,7 +3999,8 @@ function bindPlatformContactForm(){
       name:document.getElementById("contactName").value.trim(),
       email:document.getElementById("contactEmail").value.trim(),
       subject:document.getElementById("contactSubject").value.trim(),
-      message:document.getElementById("contactMessage").value.trim()
+      message:document.getElementById("contactMessage").value.trim(),
+      owner_user_id: accountUser?.id || null
     };
     const {error}=await client.from("platform_contact_messages").insert(payload);
     if(error) throw error;
