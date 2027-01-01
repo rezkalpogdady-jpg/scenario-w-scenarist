@@ -62,6 +62,17 @@ Deno.serve(async (req: Request) => {
     const message = Array.isArray(messages) ? messages[0] : null;
     if (!message || message.owner_user_id) return json({ error: "هذه الخدمة مخصصة لرسائل الزوار غير الأعضاء." }, 400);
 
+    // Only allow an email notification after this same admin has actually replied.
+    const replyResponse = await fetch(
+      `${supabaseUrl}/rest/v1/platform_contact_replies?message_id=eq.${encodeURIComponent(messageId)}&sender_type=eq.admin&sender_user_id=eq.${encodeURIComponent(user.id)}&select=id&order=created_at.desc&limit=1`,
+      { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } },
+    );
+    if (!replyResponse.ok) return json({ error: "تعذر التحقق من الرد الإداري." }, 500);
+    const adminReplies = await replyResponse.json();
+    if (!Array.isArray(adminReplies) || adminReplies.length === 0) {
+      return json({ error: "لا يمكن إرسال تنبيه قبل حفظ رد الإدارة داخل المحادثة." }, 409);
+    }
+
     const tokenHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
     const hashHex = Array.from(new Uint8Array(tokenHash), (b) => b.toString(16).padStart(2, "0")).join("");
     const updateResponse = await fetch(
