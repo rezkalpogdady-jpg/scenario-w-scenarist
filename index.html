@@ -3967,7 +3967,24 @@ async function adminSendContactReply(id){
   });
   if(error){alert("تعذر حفظ الرد: "+error.message);return;}
   field.value="";
+  const {data:messageRow}=await adminSupabase.from("platform_contact_messages")
+    .select("owner_user_id,email").eq("id",id).maybeSingle();
   await adminSupabase.from("platform_contact_messages").update({status:"read",updated_at:new Date().toISOString()}).eq("id",id);
+  let notice="";
+  if(messageRow && !messageRow.owner_user_id){
+    try{
+      const token=contactCreateToken();
+      const {data:mailResult,error:mailError}=await adminSupabase.functions.invoke("notify-contact-reply",{
+        body:{message_id:id,token}
+      });
+      if(mailError || mailResult?.error) throw mailError||new Error(mailResult.error);
+      notice=" وتم إرسال تنبيه بالبريد برابط آمن للمحادثة.";
+    }catch(mailError){
+      notice=" لكن تعذر إرسال تنبيه البريد؛ الرد محفوظ داخل الموقع. راجع إعداد خدمة البريد قبل الإتاحة.";
+      console.warn("Contact reply email was not sent:",mailError);
+    }
+  }
+  alert("تم حفظ الرد داخل المحادثة."+notice);
   await adminLoadContactMessages();
 }
 async function adminSetContactStatus(id,status){
@@ -3995,17 +4012,34 @@ function bindPlatformContactForm(){
   status.textContent="";
   try{
     const client=window.supabase.createClient(ADMIN_SUPABASE_URL,ADMIN_SUPABASE_KEY);
+    const guestToken=accountUser?null:contactCreateToken();
     const payload={
       name:document.getElementById("contactName").value.trim(),
       email:document.getElementById("contactEmail").value.trim(),
       subject:document.getElementById("contactSubject").value.trim(),
       message:document.getElementById("contactMessage").value.trim(),
-      owner_user_id: accountUser?.id || null
+      owner_user_id: accountUser?.id || null,
+      conversation_token_hash: guestToken?await contactHashToken(guestToken):null,
+      conversation_token_expires_at: guestToken?new Date(Date.now()+30*24*60*60*1000).toISOString():null
     };
-    const {error}=await client.from("platform_contact_messages").insert(payload);
+    const {data:created,error}=await client.from("platform_contact_messages").insert(payload).select("id").single();
     if(error) throw error;
     form.reset();form.dataset.lastSent=String(Date.now());
-    status.textContent="وصلت رسالتك إلى إدارة المنصة بنجاح. شكرًا لتواصلك.";
+    if(guestToken && created?.id){
+      const guestUrl=contactConversationUrl(created.id,guestToken);
+      const linkBox=document.getElementById("guestContactLink");
+      if(linkBox){
+        linkBox.innerHTML="<strong>احتفظ برابط محادثتك الآمن لمدة 30 يومًا:</strong><p style='direction:ltr;overflow-wrap:anywhere'>"+escapeHTML(guestUrl)+"</p><button class='btn' type='button' id='copyGuestContactLink'>نسخ رابط المحادثة</button>";
+        linkBox.style.display="block";
+        document.getElementById("copyGuestContactLink")?.addEventListener("click",async()=>{
+          try{await navigator.clipboard.writeText(guestUrl);status.textContent="تم نسخ رابط المحادثة. احتفظ به للعودة والرد.";}
+          catch(_){status.textContent="انسخ الرابط الظاهر يدويًا واحتفظ به.";}
+        });
+      }
+      status.textContent="وصلت رسالتك. احتفظ برابط المحادثة الظاهر أسفل النموذج للعودة إليها.";
+    }else{
+      status.textContent="وصلت رسالتك إلى إدارة المنصة بنجاح. ستجد الردود داخل حسابك.";
+    }
   }catch(error){
     status.textContent="تعذر إرسال الرسالة: "+(error.message||"تحقق من الاتصال وحاول مرة أخرى.");
   }finally{
@@ -4018,6 +4052,54 @@ if(document.readyState==="loading"){
 }else{
   bindPlatformContactForm();
 }
+
+function contactCreateToken(){
+  const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+  return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function contactHashToken(token){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+}
+function contactConversationUrl(id,token){
+  const url=new URL(window.location.href);
+  url.searchParams.set("contact_message",id);url.searchParams.set("contact_token",token);url.hash="contact";
+  return url.toString();
+}
+async function loadGuestContactConversation(){
+  const params=new URLSearchParams(window.location.search);
+  const id=params.get("contact_message"),token=params.get("contact_token");
+  const panel=document.getElementById("guestContactConversation"),box=document.getElementById("guestContactConversationBody");
+  if(!id||!token||!panel||!box)return;
+  panel.style.display="block";
+  if(typeof showPage==="function")showPage("contact");
+  try{
+    const client=window.supabase.createClient(ADMIN_SUPABASE_URL,ADMIN_SUPABASE_KEY);
+    const {data,error}=await client.rpc("get_guest_contact_conversation",{p_message_id:id,p_token:token});
+    if(error)throw error;
+    const message=data?.message;if(!message)throw new Error("تعذر العثور على المحادثة.");
+    const replies=Array.isArray(data.replies)?data.replies:[];
+    box.innerHTML="<h4>"+escapeHTML(message.subject)+"</h4><div class='admin-item'><strong>رسالتك الأصلية</strong><p style='white-space:pre-wrap'>"+escapeHTML(message.message)+"</p></div>"+
+      replies.map(r=>"<div class='admin-item' style='margin:8px 0'><strong>"+(r.sender_type==="admin"?"إدارة الموقع":"أنت")+"</strong><p style='white-space:pre-wrap'>"+escapeHTML(r.body)+"</p><small>"+new Date(r.created_at).toLocaleString("ar-EG")+"</small></div>").join("")+
+      "<label for='guestContactReplyInput'>اكتب ردك</label><textarea id='guestContactReplyInput' maxlength='5000' rows='4' placeholder='اكتب ردك هنا'></textarea><button class='btn primary' id='guestContactReplySend' type='button'>إرسال الرد</button><p id='guestContactReplyStatus' role='status'></p><small>الرابط صالح لمدة 30 يومًا من آخر تنبيه بريد يصلك.</small>";
+    document.getElementById("guestContactReplySend")?.addEventListener("click",async()=>{
+      const button=document.getElementById("guestContactReplySend"),status=document.getElementById("guestContactReplyStatus");
+      const body=document.getElementById("guestContactReplyInput")?.value.trim();
+      if(!body){status.textContent="اكتب ردك أولًا.";return;}
+      button.disabled=true;status.textContent="جارٍ إرسال الرد...";
+      try{
+        const {error:sendError}=await client.rpc("add_guest_contact_reply",{p_message_id:id,p_token:token,p_body:body});
+        if(sendError)throw sendError;
+        status.textContent="تم إرسال ردك داخل المحادثة.";await loadGuestContactConversation();
+      }catch(sendError){status.textContent=sendError.message||"تعذر إرسال الرد.";}
+      finally{button.disabled=false;}
+    });
+  }catch(error){
+    box.innerHTML="<p role='alert'>"+escapeHTML(error.message||"رابط المحادثة غير صالح أو انتهت صلاحيته.")+"</p>";
+  }
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",loadGuestContactConversation,{once:true});
+else loadGuestContactConversation();
 
 /* التحقق من أن الحساب مدير فعلاً */
 
@@ -6103,6 +6185,11 @@ function ensureApprovedIdeas(){
       <button class="btn primary" id="contactSubmit" type="submit">إرسال الرسالة</button>
     </form>
     <p id="contactFormStatus" role="status" aria-live="polite" style="color:var(--muted)"></p>
+    <div id="guestContactLink" class="panel" style="display:none;margin-top:12px"></div>
+  </div>
+  <div id="guestContactConversation" class="panel" style="display:none;margin-top:18px">
+    <h3 style="color:var(--gold)">متابعة محادثتك مع الإدارة</h3>
+    <div id="guestContactConversationBody" aria-live="polite">جارٍ تحميل المحادثة...</div>
   </div>
 </section>
 
