@@ -110,6 +110,7 @@ begin
   select * into v_message
   from public.platform_contact_messages
   where id = p_message_id
+    and owner_user_id is null
     and conversation_token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
     and conversation_token_expires_at > now();
 
@@ -145,6 +146,7 @@ set search_path = public, extensions
 as $$
 declare
   v_reply_id uuid;
+  v_message_id uuid;
 begin
   if p_token is null or length(p_token) < 32 or length(p_token) > 256 then
     raise exception 'رابط المحادثة غير صالح أو منتهي الصلاحية';
@@ -152,12 +154,16 @@ begin
   if p_body is null or char_length(btrim(p_body)) not between 1 and 5000 then
     raise exception 'الرسالة يجب أن تكون بين حرف واحد و5000 حرف';
   end if;
-  if not exists (
-    select 1 from public.platform_contact_messages
-    where id = p_message_id
-      and conversation_token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
-      and conversation_token_expires_at > now()
-  ) then
+  -- Lock the parent message so concurrent requests cannot bypass the guest rate limit.
+  select id into v_message_id
+  from public.platform_contact_messages
+  where id = p_message_id
+    and owner_user_id is null
+    and conversation_token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
+    and conversation_token_expires_at > now()
+  for update;
+
+  if not found then
     raise exception 'رابط المحادثة غير صالح أو منتهي الصلاحية';
   end if;
 
