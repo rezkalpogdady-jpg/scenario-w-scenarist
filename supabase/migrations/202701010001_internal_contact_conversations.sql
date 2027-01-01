@@ -161,6 +161,15 @@ begin
     raise exception 'رابط المحادثة غير صالح أو منتهي الصلاحية';
   end if;
 
+  if exists (
+    select 1 from public.platform_contact_replies
+    where message_id = p_message_id
+      and sender_type = 'visitor'
+      and created_at > now() - interval '20 seconds'
+  ) then
+    raise exception 'انتظر قليلًا قبل إرسال رد آخر';
+  end if;
+
   insert into public.platform_contact_replies(message_id, sender_type, sender_user_id, body)
   values (p_message_id, 'visitor', null, btrim(p_body))
   returning id into v_reply_id;
